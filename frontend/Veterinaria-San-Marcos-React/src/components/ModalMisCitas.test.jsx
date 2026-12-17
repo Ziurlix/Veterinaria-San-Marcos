@@ -4,6 +4,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppContext } from '../context/AppContext';
 import ModalMisCitas from './ModalMisCitas';
 
+import { obtenerAgendaCitasApi } from '../service/api';
+
+const flatpickrMock = vi.hoisted(() => {
+  const mock = {
+    options: null,
+    instance: { clear: vi.fn(), destroy: vi.fn(), open: vi.fn() },
+    initialize: vi.fn()
+  };
+  mock.initialize.mockImplementation((_, options) => {
+    mock.options = options;
+    return mock.instance;
+  });
+  return mock;
+});
+
+vi.mock('../service/api', () => ({
+  obtenerAgendaCitasApi: vi.fn()
+}));
+
+vi.mock('flatpickr', () => ({ default: flatpickrMock.initialize }));
+vi.mock('flatpickr/dist/l10n/es.js', () => ({ Spanish: 'es' }));
+
 const pdfMock = vi.hoisted(() => ({
   setFontSize: vi.fn(),
   setTextColor: vi.fn(),
@@ -50,7 +72,7 @@ const fechaComoTexto = (fecha) => [
 
 const renderModal = (overrides = {}, initialPath = '/mis-citas') => {
   const contexto = {
-    usuarioActual: { correo: 'ana@example.cl' },
+    usuarioActual: { correo: 'ana@example.cl', rol: 'CLIENTE' },
     citas: [],
     cargandoCitas: false,
     solicitarAperturaCita: vi.fn(),
@@ -76,6 +98,10 @@ const renderModal = (overrides = {}, initialPath = '/mis-citas') => {
 
 describe('modal Mis citas', () => {
   beforeEach(() => {
+    obtenerAgendaCitasApi.mockReset();
+    flatpickrMock.initialize.mockClear();
+    flatpickrMock.instance.clear.mockClear();
+    flatpickrMock.instance.destroy.mockClear();
     pdfMock.output.mockReturnValue(new Blob(['comprobante'], { type: 'application/pdf' }));
   });
 
@@ -129,6 +155,113 @@ describe('modal Mis citas', () => {
     expect(screen.queryByText('Max')).not.toBeInTheDocument();
     expect(screen.getByText('Pago Confirmado')).toBeInTheDocument();
     expect(screen.getByText('Código Tx: TX-123')).toBeInTheDocument();
+  });
+
+  it('permite al vendedor ver la agenda completa sin mostrar acciones de edición o pago', async () => {
+    const propia = crearCita();
+    const deOtroCliente = crearCita({
+      id: 8,
+      usuario: 'otra@example.cl',
+      mascota: 'Max'
+    });
+    obtenerAgendaCitasApi.mockResolvedValue({
+      citas: [propia, deOtroCliente],
+      pagina: 0,
+      tamanio: 20,
+      haySiguiente: false,
+      hayAnterior: false
+    });
+    renderModal({
+      usuarioActual: { correo: 'vendedor@example.cl', rol: 'VENDEDOR' },
+      citas: []
+    });
+
+    expect(screen.getByRole('heading', { name: 'Agenda de la clínica' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('ana@example.cl')).toBeInTheDocument();
+      expect(screen.getByText('otra@example.cl')).toBeInTheDocument();
+      expect(screen.getAllByText('Vista de agenda: solo lectura.')).toHaveLength(2);
+      expect(screen.getByRole('form', { name: 'Filtros de agenda' })).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole('button', { name: /Pagar anticipado/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Cancelar$/ })).not.toBeInTheDocument();
+  });
+
+  it('envía los filtros de cliente, mascota, fecha y servicio al buscar en la agenda', async () => {
+    obtenerAgendaCitasApi.mockResolvedValue({
+      citas: [crearCita()],
+      pagina: 0,
+      tamanio: 20,
+      haySiguiente: true,
+      hayAnterior: false
+    });
+    renderModal({ usuarioActual: { correo: 'vendedor@example.cl', rol: 'VENDEDOR' } });
+
+    fireEvent.change(screen.getByLabelText('Correo del cliente'), {
+      target: { value: 'ana@example.cl' }
+    });
+    fireEvent.change(screen.getByLabelText('Mascota'), { target: { value: 'Luna' } });
+    act(() => flatpickrMock.options.onChange([], '25/11/2026'));
+    fireEvent.change(screen.getByLabelText('Tratamiento o servicio'), {
+      target: { value: 'Vacuna antirrábica canina ($12.000)' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Buscar/ }));
+
+    expect(flatpickrMock.options).toMatchObject({ dateFormat: 'd/m/Y', locale: 'es' });
+    await waitFor(() => {
+      expect(obtenerAgendaCitasApi).toHaveBeenLastCalledWith({
+        correo: 'ana@example.cl',
+        mascota: 'Luna',
+        fecha: '25/11/2026',
+        servicio: 'Vacuna antirrábica canina ($12.000)',
+        pagina: 0,
+        tamanio: 20
+      });
+    });
+
+    expect(screen.getByText('1 cita(s) en esta página')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+    await waitFor(() => {
+      expect(obtenerAgendaCitasApi).toHaveBeenLastCalledWith({
+        correo: 'ana@example.cl',
+        mascota: 'Luna',
+        fecha: '25/11/2026',
+        servicio: 'Vacuna antirrábica canina ($12.000)',
+        pagina: 1,
+        tamanio: 20
+      });
+    });
+  });
+
+  it('permite buscar con un solo filtro y deja los otros opcionales', async () => {
+    obtenerAgendaCitasApi.mockResolvedValue({
+      citas: [crearCita()],
+      pagina: 0,
+      tamanio: 20,
+      haySiguiente: false,
+      hayAnterior: false
+    });
+    renderModal({ usuarioActual: { correo: 'vendedor@example.cl', rol: 'VENDEDOR' } });
+
+    fireEvent.change(screen.getByLabelText('Correo del cliente'), {
+      target: { value: 'ana@example.cl' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Buscar/ }));
+
+    await waitFor(() => {
+      expect(obtenerAgendaCitasApi).toHaveBeenLastCalledWith({
+        correo: 'ana@example.cl',
+        mascota: '',
+        fecha: '',
+        servicio: '',
+        pagina: 0,
+        tamanio: 20
+      });
+    });
   });
 
   it('navega a pagar con el ID de la cita seleccionada', () => {

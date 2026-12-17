@@ -9,6 +9,7 @@ import Home from './pages/Home';
 import Registro from './pages/Registro';
 import Pago from './pages/Pago';
 import PagoRetorno from './pages/PagoRetorno';
+import AdministrarUsuarios from './pages/AdministrarUsuarios';
 
 function App() {
   return (
@@ -20,6 +21,7 @@ function App() {
           <Route path="/registro" element={<Registro />} />
           <Route path="/pago" element={<Pago />} />
           <Route path="/pago-retorno" element={<PagoRetorno />} />
+          <Route path="/administracion/usuarios" element={<AdministrarUsuarios />} />
         </Routes>
       </main>
       <Footer />

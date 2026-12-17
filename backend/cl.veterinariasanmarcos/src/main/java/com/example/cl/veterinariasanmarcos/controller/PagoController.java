@@ -11,6 +11,7 @@ import cl.transbank.webpay.webpayplus.responses.WebpayPlusTransactionStatusRespo
 import com.example.cl.veterinariasanmarcos.config.ApiErrorResponse;
 import com.example.cl.veterinariasanmarcos.model.Cita;
 import com.example.cl.veterinariasanmarcos.repository.CitaRepository;
+import com.example.cl.veterinariasanmarcos.service.CatalogoServicios;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -22,13 +23,12 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -41,7 +41,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class PagoController {
 
     private static final Logger logger = LoggerFactory.getLogger(PagoController.class);
-    private static final Pattern MONTO_SERVICIO = Pattern.compile("\\$\\s*([\\d.]+)");
 
     private final CitaRepository citaRepository;
     private final WebpayPlus.Transaction transbankTransaction;
@@ -134,6 +133,7 @@ public class PagoController {
     }
 
     @PostMapping("/iniciar")
+    @PreAuthorize("hasRole('CLIENTE')")
     @Operation(summary = "Iniciar pago", description = "Crea una transacción Webpay para una cita propia pendiente. La respuesta contiene la URL y el token para redirigir el navegador.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponse(responseCode = "200", description = "Transacción creada.",
@@ -178,7 +178,7 @@ public class PagoController {
                     .body(Map.of("mensaje", "Esta cita ya fue pagada."));
         }
 
-        Integer monto = extraerMontoServicio(cita.getServicio());
+        Integer monto = obtenerMontoServicio(cita);
         if (monto == null) {
             logger.error("No se pudo determinar el monto del servicio para la cita {}", cita.getId());
             return ResponseEntity.badRequest()
@@ -212,6 +212,7 @@ public class PagoController {
     }
 
     @PostMapping("/confirmar")
+    @PreAuthorize("hasRole('CLIENTE')")
     @Operation(summary = "Confirmar pago", description = "Consulta y confirma con Transbank el token recibido al volver de Webpay. Marca la cita como pagada solo si estado y monto son válidos.")
     @SecurityRequirement(name = "bearerAuth")
     @ApiResponse(responseCode = "200", description = "Pago autorizado y cita actualizada.",
@@ -255,7 +256,7 @@ public class PagoController {
                         .body(Map.of("mensaje", "No se encontró una cita asociada a esta transacción."));
             }
 
-            Integer montoEsperado = extraerMontoServicio(cita.getServicio());
+            Integer montoEsperado = obtenerMontoServicio(cita);
             if (montoEsperado == null || Math.round(status.getAmount()) != montoEsperado) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("mensaje", "El monto de la transacción no coincide con la cita."));
@@ -314,17 +315,12 @@ public class PagoController {
         return false;
     }
 
-    private Integer extraerMontoServicio(String servicio) {
-        if (servicio == null) return null;
-
-        Matcher matcher = MONTO_SERVICIO.matcher(servicio);
-        if (!matcher.find()) return null;
-
-        try {
-            int monto = Integer.parseInt(matcher.group(1).replace(".", ""));
-            return monto > 0 ? monto : null;
-        } catch (NumberFormatException error) {
-            return null;
-        }
+    private Integer obtenerMontoServicio(Cita cita) {
+        return CatalogoServicios.buscar(
+                        cita.getCategoria(),
+                        cita.getServicio(),
+                        cita.getTipoMascota())
+                .map(CatalogoServicios.Servicio::precio)
+                .orElse(null);
     }
 }

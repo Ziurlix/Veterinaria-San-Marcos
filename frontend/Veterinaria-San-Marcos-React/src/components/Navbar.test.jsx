@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppContext } from '../context/AppContext';
 import Navbar from './Navbar';
 
-const renderNavbar = (usuarioLogueado = false) => {
+const renderNavbar = (usuarioLogueado = false, usuarioActual = null) => {
   const { container } = render(
     <MemoryRouter>
-      <AppContext.Provider value={{ usuarioLogueado }}>
+      <AppContext.Provider value={{ usuarioLogueado, usuarioActual }}>
         <Navbar />
       </AppContext.Provider>
     </MemoryRouter>
@@ -38,7 +38,7 @@ describe('barra de navegación', () => {
 
   it('restaura el modo oscuro guardado y muestra la acción de cuenta correcta', () => {
     localStorage.setItem('tema', 'oscuro');
-    renderNavbar(true);
+    renderNavbar(true, { rol: 'CLIENTE' });
 
     expect(screen.getByRole('button', { name: 'Activar modo claro' })).toHaveAttribute(
       'aria-pressed',
@@ -46,6 +46,24 @@ describe('barra de navegación', () => {
     );
     expect(screen.getByRole('button', { name: /Mi cuenta/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Iniciar sesión' })).not.toBeInTheDocument();
+  });
+
+  it('muestra agenda al vendedor y no muestra administración de usuarios', () => {
+    renderNavbar(true, { rol: 'VENDEDOR' });
+
+    expect(screen.getByRole('button', { name: /Agenda/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Usuarios/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mi cuenta/ })).toBeInTheDocument();
+  });
+
+  it('muestra la administración de usuarios solo al administrador', () => {
+    renderNavbar(true, { rol: 'ADMINISTRADOR' });
+
+    expect(screen.getByRole('button', { name: /Agenda/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Usuarios/ })).toHaveAttribute(
+      'href',
+      '/administracion/usuarios'
+    );
   });
 
   it('cierra el menú móvil al navegar con el enlace de marca', () => {

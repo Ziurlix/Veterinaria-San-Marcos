@@ -33,7 +33,13 @@ export const AppProvider = ({ children }) => {
     return false;
   };
 
-  const cargarCitasBackend = async () => {
+  const cargarCitasBackend = async (usuario = usuarioActual) => {
+    if (['VENDEDOR', 'ADMINISTRADOR'].includes(usuario?.rol)) {
+      setCitas((actuales) => actuales.length === 0 ? actuales : []);
+      setCargandoCitas(false);
+      return;
+    }
+
     setCargandoCitas(true);
     try {
       const lista = await obtenerCitas();
@@ -53,9 +59,10 @@ export const AppProvider = ({ children }) => {
     const usuarioGuardado = localStorage.getItem('usuario');
 
     if (token && usuarioGuardado) {
+      const usuario = JSON.parse(usuarioGuardado);
       setUsuarioLogueado(true);
-      setUsuarioActual(JSON.parse(usuarioGuardado));
-      cargarCitasBackend();
+      setUsuarioActual(usuario);
+      cargarCitasBackend(usuario);
     }
   }, []);
 
@@ -83,7 +90,7 @@ export const AppProvider = ({ children }) => {
 
       setUsuarioLogueado(true);
       setUsuarioActual(data.usuario);
-      await cargarCitasBackend();
+      await cargarCitasBackend(data.usuario);
 
       if (servicioPendienteLogin) {
         const pend = servicioPendienteLogin;

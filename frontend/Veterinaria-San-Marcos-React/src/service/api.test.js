@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   actualizarCitaApi,
+  cambiarRolUsuarioApi,
   crearCitaApi,
   eliminarCitaApi,
   getAuthHeaders,
   iniciarSesion,
+  obtenerAgendaCitasApi,
   obtenerCitas,
   obtenerHorasOcupadasApi,
+  obtenerUsuariosAdmin,
   registrarUsuario
 } from './api';
 
@@ -103,6 +106,37 @@ describe('servicio HTTP', () => {
     );
   });
 
+  it('consulta la agenda paginada aplicando los filtros y el token', async () => {
+    localStorage.setItem('token', 'jwt-agenda');
+    const pagina = {
+      citas: [{ id: 8 }],
+      pagina: 1,
+      tamanio: 20,
+      haySiguiente: false,
+      hayAnterior: true
+    };
+    fetchMock.mockResolvedValue(crearRespuesta(200, pagina));
+
+    await expect(obtenerAgendaCitasApi({
+      correo: ' ana@example.cl ',
+      mascota: 'Luna',
+      fecha: '25/11/2026',
+      servicio: 'Vacunación',
+      pagina: 1,
+      tamanio: 20
+    })).resolves.toEqual(pagina);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /\/citas\/agenda\?pagina=1&tamanio=20&correo=ana%40example\.cl&mascota=Luna&fecha=25%2F11%2F2026&servicio=Vacunaci%C3%B3n$/
+      ),
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer jwt-agenda' })
+      })
+    );
+  });
+
   it('crea una cita con los datos ingresados', async () => {
     const cita = { mascota: 'Luna', servicio: 'Consulta general' };
     fetchMock.mockResolvedValue(crearRespuesta(201, { id: 11, ...cita }));
@@ -142,6 +176,46 @@ describe('servicio HTTP', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/citas\/9$/),
       expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  it('lista usuarios para la administración con el token de sesión', async () => {
+    localStorage.setItem('token', 'jwt-admin');
+    const pagina = { usuarios: [{ id: 2, rol: 'VENDEDOR' }], pagina: 0 };
+    fetchMock.mockResolvedValue(crearRespuesta(200, pagina));
+
+    await expect(obtenerUsuariosAdmin()).resolves.toEqual(pagina);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/usuarios\?pagina=0&tamanio=20$/),
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer jwt-admin' })
+      })
+    );
+  });
+
+  it('envía el correo exacto y los datos de paginación al buscar usuarios', async () => {
+    fetchMock.mockResolvedValue(crearRespuesta(200, { usuarios: [], pagina: 0 }));
+
+    await obtenerUsuariosAdmin({ correo: 'persona@example.cl', pagina: 1, tamanio: 20 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/usuarios\?pagina=1&tamanio=20&correo=persona%40example\.cl$/),
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('cambia el rol del usuario mediante PATCH', async () => {
+    fetchMock.mockResolvedValue(crearRespuesta(200, { id: 2, rol: 'VENDEDOR' }));
+
+    await expect(cambiarRolUsuarioApi(2, 'VENDEDOR'))
+      .resolves.toEqual({ id: 2, rol: 'VENDEDOR' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/usuarios\/2\/rol$/),
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ rol: 'VENDEDOR' })
+      })
     );
   });
 });

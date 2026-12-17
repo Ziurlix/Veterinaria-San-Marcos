@@ -111,13 +111,37 @@ export async function iniciarSesion(correo, password) {
   return data;
 }
 
-// Obtener citas del usuario (o todas si es ADMIN)
+// Obtener las citas del cliente autenticado
 export async function obtenerCitas() {
   const res = await fetch(`${API_URL}/citas`, {
     method: "GET",
     headers: getAuthHeaders(),
   });
   return manejarRespuesta(res, "Error al cargar las citas");
+}
+
+export async function obtenerAgendaCitasApi({
+  correo = '',
+  mascota = '',
+  fecha = '',
+  servicio = '',
+  pagina = 0,
+  tamanio = 20
+} = {}) {
+  const parametros = new URLSearchParams({
+    pagina: String(pagina),
+    tamanio: String(tamanio)
+  });
+  if (correo.trim()) parametros.set('correo', correo.trim());
+  if (mascota.trim()) parametros.set('mascota', mascota.trim());
+  if (fecha) parametros.set('fecha', fecha);
+  if (servicio.trim()) parametros.set('servicio', servicio.trim());
+
+  const res = await fetch(`${API_URL}/citas/agenda?${parametros.toString()}`, {
+    method: 'GET',
+    headers: getAuthHeaders()
+  });
+  return manejarRespuesta(res, 'Error al consultar la agenda');
 }
 
 // Crear cita
@@ -156,4 +180,27 @@ export async function eliminarCitaApi(id) {
     headers: getAuthHeaders(),
   });
   return manejarRespuesta(res, "Error al eliminar la cita");
+}
+
+export async function obtenerUsuariosAdmin({ correo = '', pagina = 0, tamanio = 20 } = {}) {
+  const parametros = new URLSearchParams({
+    pagina: String(pagina),
+    tamanio: String(tamanio)
+  });
+  if (correo.trim()) parametros.set('correo', correo.trim());
+
+  const res = await fetch(`${API_URL}/usuarios?${parametros.toString()}`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+  });
+  return manejarRespuesta(res, "Error al cargar los usuarios");
+}
+
+export async function cambiarRolUsuarioApi(id, rol) {
+  const res = await fetch(`${API_URL}/usuarios/${id}/rol`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ rol }),
+  });
+  return manejarRespuesta(res, "Error al cambiar el rol del usuario");
 }

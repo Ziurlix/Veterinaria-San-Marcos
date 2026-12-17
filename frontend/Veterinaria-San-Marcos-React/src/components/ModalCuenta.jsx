@@ -3,6 +3,7 @@ import { AppContext } from '../context/AppContext';
 
 export default function ModalCuenta() {
   const { usuarioActual, logout } = useContext(AppContext);
+  const esPersonal = ['VENDEDOR', 'ADMINISTRADOR'].includes(usuarioActual?.rol);
 
   const handleCerrarSesion = () => {
     logout();
@@ -56,7 +57,8 @@ export default function ModalCuenta() {
               data-bs-toggle="modal"
               data-bs-target="#modalMisCitas"
             >
-              <i className="fa-solid fa-list-check me-2"></i> Mis citas
+              <i className="fa-solid fa-list-check me-2"></i>
+              {esPersonal ? 'Abrir agenda' : 'Mis citas'}
             </button>
             <button
               type="button"

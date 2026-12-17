@@ -1,6 +1,14 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import flatpickr from 'flatpickr';
+import 'flatpickr/dist/flatpickr.min.css';
+import { Spanish } from 'flatpickr/dist/l10n/es.js';
 import { AppContext } from '../context/AppContext';
+import CATALOGO_SERVICIOS from '../data/catalogoServicios';
+import { obtenerAgendaCitasApi } from '../service/api';
+
+const TAMANIO_AGENDA = 20;
+const FILTROS_VACIOS = { correo: '', mascota: '', fecha: '', servicio: '' };
 
 const puedeEditarCita = (cita) => {
   if (!cita?.fecha || !cita?.hora) return false;
@@ -25,11 +33,93 @@ export default function ModalMisCitas() {
   const [confirmandoId, setConfirmandoId] = useState(null);
   const [eliminandoId, setEliminandoId] = useState(null);
   const [errorComprobante, setErrorComprobante] = useState('');
+  const [filtrosAgenda, setFiltrosAgenda] = useState(FILTROS_VACIOS);
+  const [filtrosAplicados, setFiltrosAplicados] = useState(FILTROS_VACIOS);
+  const [paginaAgenda, setPaginaAgenda] = useState(0);
+  const [resultadoAgenda, setResultadoAgenda] = useState(null);
+  const filtroFechaRef = useRef(null);
+  const calendarioFechaRef = useRef(null);
   const navigate = useNavigate();
 
-  const misCitas = citas.filter(
-    (cita) => usuarioActual && cita.usuario.toLowerCase() === usuarioActual.correo.toLowerCase()
-  );
+  const esPersonal = ['VENDEDOR', 'ADMINISTRADOR'].includes(usuarioActual?.rol);
+  const esVendedor = usuarioActual?.rol === 'VENDEDOR';
+  const claveAgenda = JSON.stringify({ filtrosAplicados, paginaAgenda });
+  const resultadoAgendaActual = resultadoAgenda?.clave === claveAgenda
+    ? resultadoAgenda.respuesta
+    : null;
+  const errorAgenda = resultadoAgenda?.clave === claveAgenda
+    ? resultadoAgenda.error
+    : '';
+  const cargandoLista = esPersonal ? resultadoAgendaActual === null : cargandoCitas;
+  const citasAgenda = resultadoAgendaActual?.citas || [];
+  const misCitas = esPersonal
+    ? citasAgenda
+    : citas.filter(
+      (cita) => usuarioActual && cita.usuario.toLowerCase() === usuarioActual.correo.toLowerCase()
+    );
+
+  useEffect(() => {
+    if (!esPersonal || !filtroFechaRef.current) return undefined;
+
+    calendarioFechaRef.current = flatpickr(filtroFechaRef.current, {
+      locale: Spanish,
+      dateFormat: 'd/m/Y',
+      disableMobile: true,
+      onChange: (_, fecha) => {
+        setFiltrosAgenda((actuales) => ({ ...actuales, fecha }));
+      }
+    });
+
+    return () => {
+      calendarioFechaRef.current?.destroy();
+      calendarioFechaRef.current = null;
+    };
+  }, [esPersonal]);
+
+  useEffect(() => {
+    if (!esPersonal) return undefined;
+
+    let activo = true;
+    obtenerAgendaCitasApi({
+      ...filtrosAplicados,
+      pagina: paginaAgenda,
+      tamanio: TAMANIO_AGENDA
+    })
+      .then((respuesta) => {
+        if (activo) setResultadoAgenda({ clave: claveAgenda, respuesta, error: '' });
+      })
+      .catch((error) => {
+        if (activo) {
+          setResultadoAgenda({
+            clave: claveAgenda,
+            respuesta: null,
+            error: error.message || 'No se pudo cargar la agenda.'
+          });
+        }
+      });
+
+    return () => {
+      activo = false;
+    };
+  }, [citas, esPersonal, filtrosAplicados, paginaAgenda, claveAgenda]);
+
+  const buscarAgenda = (event) => {
+    event.preventDefault();
+    setPaginaAgenda(0);
+    setFiltrosAplicados({
+      correo: filtrosAgenda.correo.trim(),
+      mascota: filtrosAgenda.mascota.trim(),
+      fecha: filtrosAgenda.fecha,
+      servicio: filtrosAgenda.servicio.trim()
+    });
+  };
+
+  const limpiarFiltrosAgenda = () => {
+    calendarioFechaRef.current?.clear();
+    setFiltrosAgenda(FILTROS_VACIOS);
+    setFiltrosAplicados(FILTROS_VACIOS);
+    setPaginaAgenda(0);
+  };
 
   const citasPendientes = misCitas.filter((cita) => !cita.pagado);
   const citasPagadas = misCitas.filter((cita) => cita.pagado);
@@ -114,13 +204,19 @@ export default function ModalMisCitas() {
   };
 
   const renderLista = (lista, esPendiente) => {
-    if (cargandoCitas) {
+    if (cargandoLista) {
       return (
         <div className="text-center py-4" role="status" aria-live="polite">
           <span className="spinner-border text-success mb-2" aria-hidden="true"></span>
-          <p className="text-muted small mb-0">Cargando tus citas...</p>
+          <p className="text-muted small mb-0">
+            {esPersonal ? 'Cargando agenda...' : 'Cargando tus citas...'}
+          </p>
         </div>
       );
+    }
+
+    if (esPersonal && errorAgenda) {
+      return <div className="alert alert-danger mb-0" role="alert">{errorAgenda}</div>;
     }
 
     if (lista.length === 0) {
@@ -130,14 +226,18 @@ export default function ModalMisCitas() {
             <i className={`fa-regular ${esPendiente ? 'fa-calendar-plus' : 'fa-folder-open'}`}></i>
           </div>
           <p className="fw-semibold mb-1">
-            {esPendiente ? 'No tienes citas pendientes' : 'Aún no tienes citas pagadas'}
+            {esPersonal
+              ? 'No hay citas para mostrar'
+              : esPendiente ? 'No tienes citas pendientes' : 'Aún no tienes citas pagadas'}
           </p>
           <p className="text-muted small mb-3">
-            {esPendiente
+            {esPersonal
+              ? 'Prueba ajustar o limpiar los filtros de búsqueda.'
+              : esPendiente
               ? 'Agenda una hora para tu mascota en menos de un minuto.'
               : 'Cuando pagues una cita, tu comprobante aparecerá aquí.'}
           </p>
-          {esPendiente && (
+          {esPendiente && !esPersonal && (
             <button type="button" className="btn btn-primary btn-sm px-4" onClick={abrirNuevaCita}>
               <i className="fa-solid fa-plus me-1"></i> Solicitar una cita
             </button>
@@ -159,12 +259,15 @@ export default function ModalMisCitas() {
         </div>
 
         <div className="small mb-2">
+          {esPersonal && <p className="mb-1"><strong>Cliente:</strong> {cita.usuario}</p>}
           <p className="mb-1"><strong>Mascota:</strong> {cita.mascota} ({cita.tipoMascota})</p>
           <p className="mb-1"><strong>Fecha y hora:</strong> {cita.fecha} · {cita.hora} hrs</p>
           <p className="mb-0"><strong>Motivo:</strong> {cita.motivo}</p>
         </div>
 
-        {cita.pagado ? (
+        {esVendedor ? (
+          <p className="small text-muted mt-3 mb-0">Vista de agenda: solo lectura.</p>
+        ) : cita.pagado ? (
           <div className="mt-3 p-3 bg-light rounded text-center border">
             <span className="badge bg-success mb-2">
               <i className="fa-solid fa-circle-check me-1"></i> Pago Confirmado
@@ -248,7 +351,8 @@ export default function ModalMisCitas() {
         <div className="modal-content">
           <div className="modal-header">
             <h2 className="modal-title fs-5" id="modalMisCitasLabel">
-              <i className="fa-solid fa-list-check me-2"></i> Mis citas
+                <i className="fa-solid fa-list-check me-2"></i>
+                {esPersonal ? 'Agenda de la clínica' : 'Mis citas'}
             </h2>
             <button type="button" className="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
           </div>
@@ -258,48 +362,171 @@ export default function ModalMisCitas() {
                 {errorComprobante}
               </div>
             )}
-            <ul className="nav nav-tabs" id="misCitasTabs" role="tablist">
-              <li className="nav-item" role="presentation">
-                <button
-                  className="nav-link active fw-bold"
-                  id="pendientes-tab"
-                  data-bs-toggle="tab"
-                  data-bs-target="#pendientes"
-                  type="button"
-                  role="tab"
-                  aria-controls="pendientes"
-                  aria-selected="true"
-                  style={{ color: '#123e32' }}
-                >
-                  <i className="fa-regular fa-clock me-1"></i> Por Pagar ({citasPendientes.length})
-                </button>
-              </li>
-              <li className="nav-item" role="presentation">
-                <button
-                  className="nav-link fw-bold"
-                  id="pagadas-tab"
-                  data-bs-toggle="tab"
-                  data-bs-target="#pagadas"
-                  type="button"
-                  role="tab"
-                  aria-controls="pagadas"
-                  aria-selected="false"
-                  style={{ color: '#495057' }}
-                >
-                  <i className="fa-solid fa-check-double me-1"></i> Historial ({citasPagadas.length})
-                </button>
-              </li>
-            </ul>
+            {esPersonal && (
+              <form className="row g-3 mb-3" onSubmit={buscarAgenda} aria-label="Filtros de agenda">
+                <p className="small text-muted mb-0">
+                  Los filtros son opcionales: usa uno, combina varios o déjalos vacíos para ver toda la agenda.
+                </p>
+                <div className="col-md-6">
+                  <label htmlFor="filtroClienteAgenda" className="form-label">Correo del cliente</label>
+                  <input
+                    id="filtroClienteAgenda"
+                    className="form-control"
+                    type="email"
+                    value={filtrosAgenda.correo}
+                    onChange={(event) => setFiltrosAgenda({ ...filtrosAgenda, correo: event.target.value })}
+                    placeholder="cliente@correo.cl"
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label htmlFor="filtroMascotaAgenda" className="form-label">Mascota</label>
+                  <input
+                    id="filtroMascotaAgenda"
+                    className="form-control"
+                    type="search"
+                    value={filtrosAgenda.mascota}
+                    onChange={(event) => setFiltrosAgenda({ ...filtrosAgenda, mascota: event.target.value })}
+                    placeholder="Nombre de la mascota"
+                  />
+                </div>
+                <div className="col-md-6">
+                  <label htmlFor="filtroFechaAgenda" className="form-label">Día</label>
+                  <div className="input-group">
+                    <input
+                      ref={filtroFechaRef}
+                      id="filtroFechaAgenda"
+                      className="form-control"
+                      type="text"
+                      placeholder="dd/mm/aaaa"
+                      value={filtrosAgenda.fecha}
+                      readOnly
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-outline-success"
+                      onClick={() => calendarioFechaRef.current?.open()}
+                      aria-label="Abrir calendario de filtros"
+                    >
+                      <i className="fa-regular fa-calendar" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </div>
+                <div className="col-md-6">
+                  <label htmlFor="filtroServicioAgenda" className="form-label">Tratamiento o servicio</label>
+                  <select
+                    id="filtroServicioAgenda"
+                    className="form-select"
+                    value={filtrosAgenda.servicio}
+                    onChange={(event) => setFiltrosAgenda({ ...filtrosAgenda, servicio: event.target.value })}
+                  >
+                    <option value="">Todos los servicios</option>
+                    {Object.entries(CATALOGO_SERVICIOS).map(([categoria, servicios]) => (
+                      <optgroup key={categoria} label={categoria}>
+                        <option value={categoria}>Toda la categoría: {categoria}</option>
+                        {servicios.map((servicio) => (
+                          <option key={servicio.valor} value={servicio.valor}>
+                            {servicio.texto}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-12 d-flex gap-2">
+                  <button type="submit" className="btn btn-success">
+                    <i className="fa-solid fa-magnifying-glass me-1"></i> Buscar
+                  </button>
+                  <button type="button" className="btn btn-outline-secondary" onClick={limpiarFiltrosAgenda}>
+                    Limpiar filtros
+                  </button>
+                </div>
+              </form>
+            )}
 
-            <div className="tab-content pt-3" id="misCitasTabsContent">
-              <div className="tab-pane fade show active" id="pendientes" role="tabpanel" aria-labelledby="pendientes-tab">
-                <div id="listaCitasPendientes">{renderLista(citasPendientes, true)}</div>
-              </div>
+            {esPersonal ? (
+              <>
+                {!cargandoLista && !errorAgenda && (
+                  <p className="small text-muted mb-2">
+                    Se muestran primero las citas más recientes.
+                  </p>
+                )}
+                <div className="pt-2" id="listaAgenda">{renderLista(misCitas, true)}</div>
+                {resultadoAgendaActual && !errorAgenda
+                  && (misCitas.length > 0 || paginaAgenda > 0) && (
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+                    <small className="text-muted">
+                      {misCitas.length} cita(s) en esta página
+                    </small>
+                    <div className="d-flex align-items-center gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary"
+                        disabled={!resultadoAgendaActual.hayAnterior}
+                        onClick={() => setPaginaAgenda((pagina) => pagina - 1)}
+                      >
+                        Anterior
+                      </button>
+                      <span className="small" aria-live="polite">
+                        Página {paginaAgenda + 1}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary"
+                        disabled={!resultadoAgendaActual.haySiguiente}
+                        onClick={() => setPaginaAgenda((pagina) => pagina + 1)}
+                      >
+                        Siguiente
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <ul className="nav nav-tabs" id="misCitasTabs" role="tablist">
+                  <li className="nav-item" role="presentation">
+                    <button
+                      className="nav-link active fw-bold"
+                      id="pendientes-tab"
+                      data-bs-toggle="tab"
+                      data-bs-target="#pendientes"
+                      type="button"
+                      role="tab"
+                      aria-controls="pendientes"
+                      aria-selected="true"
+                      style={{ color: '#123e32' }}
+                    >
+                      <i className="fa-regular fa-clock me-1"></i> Por Pagar ({citasPendientes.length})
+                    </button>
+                  </li>
+                  <li className="nav-item" role="presentation">
+                    <button
+                      className="nav-link fw-bold"
+                      id="pagadas-tab"
+                      data-bs-toggle="tab"
+                      data-bs-target="#pagadas"
+                      type="button"
+                      role="tab"
+                      aria-controls="pagadas"
+                      aria-selected="false"
+                      style={{ color: '#495057' }}
+                    >
+                      <i className="fa-solid fa-check-double me-1"></i> Historial ({citasPagadas.length})
+                    </button>
+                  </li>
+                </ul>
 
-              <div className="tab-pane fade" id="pagadas" role="tabpanel" aria-labelledby="pagadas-tab">
-                <div id="listaCitasPagadas">{renderLista(citasPagadas, false)}</div>
-              </div>
-            </div>
+                <div className="tab-content pt-3" id="misCitasTabsContent">
+                  <div className="tab-pane fade show active" id="pendientes" role="tabpanel" aria-labelledby="pendientes-tab">
+                    <div id="listaCitasPendientes">{renderLista(citasPendientes, true)}</div>
+                  </div>
+
+                  <div className="tab-pane fade" id="pagadas" role="tabpanel" aria-labelledby="pagadas-tab">
+                    <div id="listaCitasPagadas">{renderLista(citasPagadas, false)}</div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
           <div className="modal-footer">
             <button

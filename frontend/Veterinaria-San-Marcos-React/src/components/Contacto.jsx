@@ -7,8 +7,8 @@ export default function Contacto() {
   return (
     <>
       <span id="ubicacion" aria-hidden="true"></span>
-      <div className="visit-grid" data-aos="fade-up">
-        <div className="visit-copy">
+      <div className="visit-grid">
+        <div className="visit-copy" data-aos="fade-up">
           <p className="eyebrow">UBICACIÓN · RANCAGUA, O'HIGGINS</p>
           <h2 id="location-title">Visítanos</h2>
           <p className="visit-intro">Estamos aquí para cuidar a tu mascota. Llámanos o agenda una hora con nuestro equipo.</p>
@@ -62,7 +62,9 @@ export default function Contacto() {
           <iframe
             src="https://www.google.com/maps?q=Rancagua,%20Chile&output=embed"
             title="Mapa de ubicación en Rancagua"
-            loading="lazy"
+            width="600"
+            height="450"
+            loading="eager"
             referrerPolicy="no-referrer-when-downgrade"
             allowFullScreen=""
           ></iframe>

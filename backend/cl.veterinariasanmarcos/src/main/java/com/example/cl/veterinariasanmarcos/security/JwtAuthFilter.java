@@ -1,6 +1,7 @@
 package com.example.cl.veterinariasanmarcos.security;
 
 import io.jsonwebtoken.Claims;
+import com.example.cl.veterinariasanmarcos.repository.UsuarioRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,9 +19,11 @@ import java.util.List;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final UsuarioRepository usuarioRepository;
 
-    public JwtAuthFilter(JwtService jwtService) {
+    public JwtAuthFilter(JwtService jwtService, UsuarioRepository usuarioRepository) {
         this.jwtService = jwtService;
+        this.usuarioRepository = usuarioRepository;
     }
 
     @Override
@@ -34,11 +37,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             if (jwtService.esValido(token)) {
                 Claims claims = jwtService.extraerClaims(token);
                 String correo = claims.getSubject();
-                String rol = claims.get("rol", String.class);
-
-                var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + rol));
-                var auth = new UsernamePasswordAuthenticationToken(correo, null, authorities);
-                SecurityContextHolder.getContext().setAuthentication(auth);
+                usuarioRepository.findByCorreoIgnoreCase(correo).ifPresent(usuario -> {
+                    var authorities = List.of(
+                            new SimpleGrantedAuthority("ROLE_" + usuario.getRol().name()));
+                    var auth = new UsernamePasswordAuthenticationToken(correo, null, authorities);
+                    SecurityContextHolder.getContext().setAuthentication(auth);
+                });
             }
         }
 

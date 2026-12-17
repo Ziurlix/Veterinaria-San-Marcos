@@ -100,6 +100,19 @@ describe('estado global de la aplicación', () => {
     expect(result.current.usuarioActual).toEqual(usuario);
   });
 
+  it('no descarga todas las citas al restaurar la sesión de un vendedor', async () => {
+    const vendedor = { ...usuario, rol: 'VENDEDOR' };
+    localStorage.setItem('token', 'jwt-vendedor');
+    localStorage.setItem('usuario', JSON.stringify(vendedor));
+    const { result } = renderContexto();
+
+    await waitFor(() => expect(result.current.cargandoCitas).toBe(false));
+
+    expect(result.current.usuarioActual).toEqual(vendedor);
+    expect(result.current.citas).toEqual([]);
+    expect(obtenerCitas).not.toHaveBeenCalled();
+  });
+
   it('inicia sesión y carga las citas del usuario', async () => {
     iniciarSesion.mockResolvedValue({ usuario });
     obtenerCitas.mockResolvedValue([cita]);

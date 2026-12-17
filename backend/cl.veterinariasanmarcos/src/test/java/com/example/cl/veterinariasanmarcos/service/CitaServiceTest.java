@@ -6,6 +6,10 @@ import com.example.cl.veterinariasanmarcos.repository.CitaRepository;
 import com.example.cl.veterinariasanmarcos.repository.UsuarioRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.SliceImpl;
+import org.springframework.data.domain.Sort;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,9 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 @ExtendWith(MockitoExtension.class)
 class CitaServiceTest {
@@ -61,22 +67,11 @@ class CitaServiceTest {
     }
 
     @Test
-    void administradorPuedeListarTodasLasCitas() {
-        List<Cita> citas = List.of(cita(1L, "cliente@ejemplo.cl", "10/12/2030", "10:00"));
-        when(citaRepository.findAll()).thenReturn(citas);
-
-        List<Cita> resultado = citaService.listarPorUsuario("admin@ejemplo.cl", true);
-
-        assertSame(citas, resultado);
-        verify(citaRepository).findAll();
-    }
-
-    @Test
     void clienteListaSoloSusCitas() {
         List<Cita> citas = List.of(cita(1L, "cliente@ejemplo.cl", "10/12/2030", "10:00"));
         when(citaRepository.findByUsuarioCorreoIgnoreCase("cliente@ejemplo.cl")).thenReturn(citas);
 
-        List<Cita> resultado = citaService.listarPorUsuario("cliente@ejemplo.cl", false);
+        List<Cita> resultado = citaService.listarPorUsuario("cliente@ejemplo.cl");
 
         assertSame(citas, resultado);
         verify(citaRepository).findByUsuarioCorreoIgnoreCase("cliente@ejemplo.cl");
@@ -84,11 +79,88 @@ class CitaServiceTest {
     }
 
     @Test
+    void buscarAgendaNormalizaFiltrosYDevuelveMetadatosPaginados() {
+        List<Cita> citas = List.of(cita(30L, "ana@example.cl", "25/11/2026", "11:00"));
+        when(citaRepository.buscarAgenda(
+                eq("ana@example.cl"),
+                eq("Luna"),
+                eq("25/11/2026"),
+                eq("vacunación"),
+                any(Pageable.class)
+        )).thenReturn(new SliceImpl<>(citas, PageRequest.of(1, 20), true));
+
+        CitaService.PaginaAgenda resultado = citaService.buscarAgenda(
+                " ana@example.cl ",
+                " Luna ",
+                "25/11/2026",
+                " vacunación ",
+                1,
+                20
+        );
+
+        assertEquals(citas, resultado.citas());
+        assertEquals(1, resultado.pagina());
+        assertEquals(20, resultado.tamanio());
+        assertTrue(resultado.haySiguiente());
+        assertTrue(resultado.hayAnterior());
+
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        verify(citaRepository).buscarAgenda(
+                eq("ana@example.cl"), eq("Luna"), eq("25/11/2026"), eq("vacunación"), pageable.capture());
+        assertEquals(1, pageable.getValue().getPageNumber());
+        assertEquals(20, pageable.getValue().getPageSize());
+        assertEquals(Sort.Direction.DESC, pageable.getValue().getSort().getOrderFor("id").getDirection());
+    }
+
+    @Test
+    void buscarAgendaOmiteFiltrosVacios() {
+        when(citaRepository.listarAgenda(any(Pageable.class)))
+                .thenReturn(new SliceImpl<>(List.of()));
+
+        CitaService.PaginaAgenda resultado =
+                citaService.buscarAgenda(" ", null, "", "  ", 0, 20);
+
+        assertTrue(resultado.citas().isEmpty());
+        verify(citaRepository).listarAgenda(any(Pageable.class));
+        verify(citaRepository, never()).buscarAgenda(
+                any(), any(), any(), any(), any(Pageable.class));
+    }
+
+    @Test
+    void buscarAgendaAceptaUnSoloFiltroYDejaLosDemasVacios() {
+        when(citaRepository.buscarAgenda(
+                eq("ana@example.cl"), eq(""), eq(""), eq(""), any(Pageable.class)
+        )).thenReturn(new SliceImpl<>(
+                List.of(cita(4L, "ana@example.cl", "25/11/2026", "11:00"))));
+
+        CitaService.PaginaAgenda resultado =
+                citaService.buscarAgenda("ana@example.cl", "", null, null, 0, 20);
+
+        assertEquals(1, resultado.citas().size());
+        verify(citaRepository).buscarAgenda(
+                eq("ana@example.cl"), eq(""), eq(""), eq(""), any(Pageable.class));
+    }
+
+    @Test
+    void buscarAgendaRechazaFechaInvalidaYParametrosDePaginacion() {
+        assertThrows(IllegalArgumentException.class,
+                () -> citaService.buscarAgenda("", "", "31/02/2026", "", 0, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> citaService.buscarAgenda("", "", "", "", -1, 20));
+        assertThrows(IllegalArgumentException.class,
+                () -> citaService.buscarAgenda("", "", "", "", 0, 51));
+
+        verify(citaRepository, never()).buscarAgenda(
+                any(), any(), any(), any(), any(Pageable.class));
+        verify(citaRepository, never()).listarAgenda(any(Pageable.class));
+    }
+
+    @Test
     void crearCitaAsociaAlUsuarioYLaDejaPendienteSinPagar() {
         Usuario usuario = usuario("cliente@ejemplo.cl");
         Cita datos = cita(null, null, "10/12/2030", "10:00");
         when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
-        when(citaRepository.findAll()).thenReturn(List.of());
+        when(citaRepository.existsByFechaAndHora("10/12/2030", "10:00")).thenReturn(false);
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         Cita creada = citaService.crearCita(usuario.getCorreo(), datos);
@@ -112,11 +184,103 @@ class CitaServiceTest {
     }
 
     @Test
+    void crearCitaRechazaUnaFechaPasada() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(
+                        usuario.getCorreo(), cita(null, null, "10/12/2020", "10:00")));
+
+        assertEquals("La fecha y hora de la cita deben ser futuras.", error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void crearCitaRechazaUnFormatoDeFechaInvalido() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(
+                        usuario.getCorreo(), cita(null, null, "31/02/2030", "10:00")));
+
+        assertEquals("La fecha debe tener el formato dd/MM/yyyy.", error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void crearCitaRechazaLosDomingos() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(
+                        usuario.getCorreo(), cita(null, null, "13/12/2026", "10:00")));
+
+        assertEquals("La agenda en línea no permite reservar los domingos.", error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void crearCitaRechazaUnServicioQueNoPerteneceALaMascota() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        Cita datos = cita(null, null, "10/12/2030", "10:00");
+        datos.setTipoMascota("Gato");
+        datos.setCategoria("Vacunación");
+        datos.setServicio("Vacuna antirrábica canina ($12.000)");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(usuario.getCorreo(), datos));
+
+        assertEquals(
+                "El servicio no corresponde a la categoría y tipo de mascota seleccionados.",
+                error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void crearCitaRechazaUnaHoraQueNoEstaEnLaAgenda() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(
+                        usuario.getCorreo(), cita(null, null, "10/12/2030", "13:00")));
+
+        assertEquals("Selecciona uno de los horarios disponibles de la clínica.", error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void crearCitaNoPermiteModificarElPrecioDefinidoEnElCatalogo() {
+        Usuario usuario = usuario("cliente@ejemplo.cl");
+        Cita datos = cita(null, null, "10/12/2030", "10:00");
+        datos.setServicio("Consulta general ($1)");
+        when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.crearCita(usuario.getCorreo(), datos));
+
+        assertEquals(
+                "El servicio no corresponde a la categoría y tipo de mascota seleccionados.",
+                error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
     void crearCitaRechazaUnHorarioYaReservado() {
         Usuario usuario = usuario("cliente@ejemplo.cl");
         Cita existente = cita(1L, "otro@ejemplo.cl", "10/12/2030", "10:00");
         when(usuarioRepository.findByCorreoIgnoreCase(usuario.getCorreo())).thenReturn(Optional.of(usuario));
-        when(citaRepository.findAll()).thenReturn(List.of(existente));
+        when(citaRepository.existsByFechaAndHora("10/12/2030", "10:00")).thenReturn(true);
 
         RuntimeException error = assertThrows(
                 RuntimeException.class,
@@ -129,11 +293,10 @@ class CitaServiceTest {
 
     @Test
     void horasOcupadasSoloIncluyeLaFechaSolicitadaYNoDuplicaHoras() {
-        when(citaRepository.findAll()).thenReturn(List.of(
+        when(citaRepository.findByFecha("10/12/2030")).thenReturn(List.of(
                 cita(1L, "uno@ejemplo.cl", "10/12/2030", "10:00"),
                 cita(2L, "dos@ejemplo.cl", "10/12/2030", "10:00"),
-                cita(3L, "tres@ejemplo.cl", "10/12/2030", "11:00"),
-                cita(4L, "cuatro@ejemplo.cl", "11/12/2030", "12:00")));
+                cita(3L, "tres@ejemplo.cl", "10/12/2030", "11:00")));
 
         List<String> horas = citaService.obtenerHorasOcupadas("10/12/2030");
 
@@ -157,9 +320,8 @@ class CitaServiceTest {
     @Test
     void actualizarCitaRechazaUnHorarioOcupadoPorOtraCita() {
         Cita existente = cita(1L, "cliente@ejemplo.cl", "10/12/2030", "10:00");
-        Cita otraCita = cita(2L, "otro@ejemplo.cl", "11/12/2030", "11:00");
         when(citaRepository.findById(1L)).thenReturn(Optional.of(existente));
-        when(citaRepository.findAll()).thenReturn(List.of(existente, otraCita));
+        when(citaRepository.existsByFechaAndHoraAndIdNot("11/12/2030", "11:00", 1L)).thenReturn(true);
 
         RuntimeException error = assertThrows(
                 RuntimeException.class,
@@ -175,19 +337,37 @@ class CitaServiceTest {
         Cita existente = cita(1L, "cliente@ejemplo.cl", "10/12/2030", "10:00");
         Cita datos = cita(null, null, "11/12/2030", "11:00");
         datos.setMascota("Luna");
-        datos.setServicio("Vacunación");
+        datos.setCategoria("Vacunación");
+        datos.setServicio("Vacuna antirrábica canina ($12.000)");
         when(citaRepository.findById(1L)).thenReturn(Optional.of(existente));
-        when(citaRepository.findAll()).thenReturn(List.of(existente));
+        when(citaRepository.existsByFechaAndHoraAndIdNot("11/12/2030", "11:00", 1L)).thenReturn(false);
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         Cita actualizada = citaService.actualizarCita(1L, "admin@ejemplo.cl", true, datos);
 
         assertEquals("Luna", actualizada.getMascota());
-        assertEquals("Vacunación", actualizada.getServicio());
+        assertEquals("Vacuna antirrábica canina ($12.000)", actualizada.getServicio());
         assertEquals("11/12/2030", actualizada.getFecha());
         assertEquals("11:00", actualizada.getHora());
         assertEquals("cliente@ejemplo.cl", actualizada.getUsuario().getCorreo());
         verify(citaRepository).save(existente);
+    }
+
+    @Test
+    void actualizarCitaRechazaUnServicioNoValido() {
+        Cita existente = cita(1L, "cliente@ejemplo.cl", "10/12/2030", "10:00");
+        Cita datos = cita(null, null, "11/12/2030", "11:00");
+        datos.setServicio("Consulta general ($1)");
+        when(citaRepository.findById(1L)).thenReturn(Optional.of(existente));
+
+        RuntimeException error = assertThrows(
+                RuntimeException.class,
+                () -> citaService.actualizarCita(1L, "admin@ejemplo.cl", true, datos));
+
+        assertEquals(
+                "El servicio no corresponde a la categoría y tipo de mascota seleccionados.",
+                error.getMessage());
+        verify(citaRepository, never()).save(any(Cita.class));
     }
 
     @Test
@@ -212,8 +392,8 @@ class CitaServiceTest {
         cita.setUsuario(correoUsuario == null ? null : usuario(correoUsuario));
         cita.setMascota("Firulais");
         cita.setTipoMascota("Perro");
-        cita.setCategoria("Consulta");
-        cita.setServicio("Consulta general");
+        cita.setCategoria("Consulta General");
+        cita.setServicio("Consulta general ($15.000)");
         cita.setFecha(fecha);
         cita.setHora(hora);
         cita.setMotivo("Control");

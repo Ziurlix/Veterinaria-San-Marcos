@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { AppContext } from '../context/AppContext';
 
 export default function Navbar() {
-  const { usuarioLogueado } = useContext(AppContext);
+  const { usuarioLogueado, usuarioActual } = useContext(AppContext);
+  const esPersonal = ['VENDEDOR', 'ADMINISTRADOR'].includes(usuarioActual?.rol);
   const [modoOscuro, setModoOscuro] = useState(() => localStorage.getItem('tema') === 'oscuro');
 
   useEffect(() => {
@@ -56,16 +57,39 @@ export default function Navbar() {
               </li>
               <li className="nav-item ms-lg-3 mt-2 mt-lg-0">
                 {usuarioLogueado ? (
-                  <button
-                    type="button"
-                    className="btn btn-warning w-100"
-                    id="btnLogin"
-                    data-bs-toggle="modal"
-                    data-bs-target="#modalCuenta"
-                    onClick={cerrarMenuMovil}
-                  >
-                    <i className="fa-solid fa-user me-1"></i> Mi cuenta
-                  </button>
+                  <div className="d-flex flex-column flex-lg-row gap-2">
+                    {esPersonal && (
+                      <button
+                        type="button"
+                        className="btn btn-outline-light w-100"
+                        id="btnAgenda"
+                        data-bs-toggle="modal"
+                        data-bs-target="#modalMisCitas"
+                        onClick={cerrarMenuMovil}
+                      >
+                        <i className="fa-solid fa-calendar-days me-1"></i> Agenda
+                      </button>
+                    )}
+                    {usuarioActual?.rol === 'ADMINISTRADOR' && (
+                      <Link
+                        className="btn btn-outline-light w-100"
+                        to="/administracion/usuarios"
+                        onClick={cerrarMenuMovil}
+                      >
+                        <i className="fa-solid fa-users-gear me-1"></i> Usuarios
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-warning w-100"
+                      id="btnLogin"
+                      data-bs-toggle="modal"
+                      data-bs-target="#modalCuenta"
+                      onClick={cerrarMenuMovil}
+                    >
+                      <i className="fa-solid fa-user me-1"></i> Mi cuenta
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
